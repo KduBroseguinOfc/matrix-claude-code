@@ -46,21 +46,31 @@ type Chuva = {
   vel: Float32Array // fileiras por segundo
   brilho: Float32Array // 0..1 por celula
   glifo: Uint16Array // indice em CODIGOS
-  cabeca: Uint8Array // 1 onde esta a cabeca neste quadro
+  cabeca: Uint8Array // 1 = ponta da gota neste quadro; 2 = brilho logo atras da ponta (cometa)
+  prof: Float32Array // modelo fio: camada da coluna (1 = perto, viva e rapida; 0.42 = longe, apagada e lenta)
+  letra: Uint32Array // caractere fixo da celula (mensagem escondida); 0 = o glifo sorteado
+  msg: string[] // mensagem que a proxima gota da coluna vai escrever ('' = nenhuma)
+  msgPos: Int16Array // proxima letra da mensagem
+  ritmo: number // multiplica a velocidade: mais rapida enquanto o Claude trabalha, mais lenta parado
 }
 
 const sorteia = (n: number): number => Math.floor(Math.random() * n)
 const novaVel = (): number => 8 + Math.random() * 10 // fileiras por SEGUNDO (8 a 18), seja qual for o quadro
-const velFio = (): number => (Math.random() < 1 / 3 ? 20 + Math.random() * 6 : 9 + Math.random() * 5) // 1/3 das gotas corre rapido
-const rastroFio = (): number => 8 + Math.random() * 10
+const PROF_LONGE = 0.42 // brilho da camada distante
+const camadaFio = (): number => (Math.random() < 0.55 ? PROF_LONGE : 1) // mais da metade das colunas fica ao fundo
+const velFio = (prof = 1): number => (prof < 1 ? 5 + Math.random() * 3 // longe: lenta
+  : Math.random() < 1 / 3 ? 20 + Math.random() * 6 : 9 + Math.random() * 5) // perto: 1/3 corre rapido
+const rastroFio = (prof = 1): number => (prof < 1 ? 5 + Math.random() * 5 : 8 + Math.random() * 10)
+export const RITMO = { trabalhando: 1.35, parado: 0.75 } // velocidade da chuva de fundo conforme o Claude trabalha
+const COR_COMETA = 0x9dffb0 // brilho logo atras da ponta
 
 // Densidade da chuva de fundo (comando /chuva ou ~/.claude/chuva-matrix.json): densa = brilho que apaga com o
 // tempo (~16% da tela acesa); media = fios iguais aos do GIF do Windows Terminal (~9%); leve = os mesmos fios, mais espacados
 export type Densidade = 'densa' | 'media' | 'leve'
 export const DENSIDADES: Readonly<Record<Densidade, { modelo: 'decai' | 'fio'; decai: number; pausa: number; pausaMin: number; pausaMax: number }>> = {
   densa: { modelo: 'decai', decai: 0.93, pausa: 0.35, pausaMin: 0, pausaMax: 0 },
-  media: { modelo: 'fio', decai: 0.93, pausa: 0, pausaMin: 0, pausaMax: 20 },
-  leve: { modelo: 'fio', decai: 0.93, pausa: 0, pausaMin: 20, pausaMax: 90 },
+  media: { modelo: 'fio', decai: 0.93, pausa: 0, pausaMin: 0, pausaMax: 10 },
+  leve: { modelo: 'fio', decai: 0.93, pausa: 0, pausaMin: 15, pausaMax: 70 },
 }
 let densidade: Densidade = 'media'
 const ARQUIVO_DENSIDADE = '/.claude/chuva-matrix.json' // dentro do HOME: {"densidade": "densa" | "media" | "leve"}
@@ -69,16 +79,42 @@ export function criar(cols: number, rows: number, decai: number, pausa = 4, mode
   const n = cols * rows
   const c: Chuva = {
     cols, rows, decai, pausa, intensidade: 1, modelo, pausaMin, pausaMax,
-    cab: new Float32Array(cols), vel: new Float32Array(cols), rastro: new Float32Array(cols),
+    cab: new Float32Array(cols), vel: new Float32Array(cols), rastro: new Float32Array(cols), prof: new Float32Array(cols).fill(1),
+    letra: new Uint32Array(n), msg: new Array<string>(cols).fill(''), msgPos: new Int16Array(cols), ritmo: 1,
     brilho: new Float32Array(n), glifo: new Uint16Array(n), cabeca: new Uint8Array(n),
   }
   for (let x = 0; x < cols; x++) {
-    if (modelo === 'fio') { c.cab[x] = -Math.random() * (rows + pausaMax); c.vel[x] = velFio(); c.rastro[x] = rastroFio() }
+    if (modelo === 'fio') { const pr = camadaFio(); c.prof[x] = pr; c.cab[x] = -Math.random() * (rows + pausaMax); c.vel[x] = velFio(pr); c.rastro[x] = rastroFio(pr) }
     else { c.cab[x] = -Math.random() * rows * Math.max(1, pausa); c.vel[x] = novaVel() }
   }
   for (let i = 0; i < n; i++) c.glifo[i] = sorteia(CODIGOS.length)
   for (let k = 0; k < Math.max(80, rows * 4); k++) avancar(c, REF_S) // ja comeca chovendo (a tela cheia de saida)
   return c
+}
+
+// A ponta passou pela celula: grava um caractere novo, ou a proxima letra da mensagem escondida da coluna
+function gravar(c: Chuva, x: number, y: number): void {
+  const i = y * c.cols + x
+  const m = c.msg[x] ?? ''
+  if (m !== '') {
+    const k = c.msgPos[x] ?? 0
+    c.letra[i] = m.codePointAt(k) ?? 0
+    c.msgPos[x] = k + 1
+    if (k + 1 >= m.length) c.msg[x] = ''
+  } else { c.letra[i] = 0; c.glifo[i] = sorteia(CODIGOS.length) }
+}
+
+// Mensagem escondida: a proxima gota de uma coluna em pausa escreve o texto de cima para baixo, devagar para ler
+export function plantarMensagem(c: Chuva, texto: string): boolean {
+  const t = [...texto.toUpperCase()].filter(ch => { const cp = ch.codePointAt(0) ?? 0; return cp >= 0x20 && cp <= 0x7e }).join('')
+  if (t.trim() === '' || t.length > c.rows - 2) return false
+  const livres: number[] = []
+  for (let x = 0; x < c.cols; x += 2) if ((c.cab[x] ?? 0) < -1 && (c.msg[x] ?? '') === '') livres.push(x)
+  const x = livres[Math.floor(Math.random() * livres.length)]
+  if (x === undefined) return false
+  c.msg[x] = t; c.msgPos[x] = 0; c.vel[x] = 7; c.prof[x] = 1; c.rastro[x] = Math.max(t.length + 4, 12)
+  c.cab[x] = Math.max(c.cab[x] ?? -1, -3)
+  return true
 }
 
 export function avancar(c: Chuva, dt: number): void {
@@ -89,7 +125,7 @@ export function avancar(c: Chuva, dt: number): void {
   for (let i = 0; i < c.brilho.length; i++) {
     const b = (c.brilho[i] ?? 0) * fator
     c.brilho[i] = b < 0.05 ? 0 : b
-    if (b >= 0.05 && Math.random() < tremido) c.glifo[i] = sorteia(CODIGOS.length) // tremido
+    if (b >= 0.05 && (c.letra[i] ?? 0) === 0 && Math.random() < tremido) c.glifo[i] = sorteia(CODIGOS.length) // tremido
   }
   c.cabeca.fill(0)
   for (let x = 0; x < cols; x += 2) { // uma coluna vazia entre duas de chuva, como no filme
@@ -98,9 +134,8 @@ export function avancar(c: Chuva, dt: number): void {
     c.cab[x] = pos
     const agora = Math.floor(pos)
     for (let y = Math.max(antes + 1, 0); y <= Math.min(agora, rows - 1); y++) {
-      const i = y * cols + x
-      c.glifo[i] = sorteia(CODIGOS.length) // a cabeca grava um caractere novo por onde passa
-      c.brilho[i] = 1
+      gravar(c, x, y) // a cabeca grava um caractere novo por onde passa
+      c.brilho[y * cols + x] = 1
     }
     if (agora >= 0 && agora < rows) { const i = agora * cols + x; c.brilho[i] = 1; c.cabeca[i] = 1 }
     if (agora >= rows + 2) { c.cab[x] = -(Math.min(rows, 8) + Math.random() * rows * c.pausa); c.vel[x] = novaVel() } // pausa e recomeca
@@ -116,20 +151,23 @@ function avancarFio(c: Chuva, dt: number): void {
     const antes = Math.floor(c.cab[x] ?? 0)
     let pos = (c.cab[x] ?? 0) + (c.vel[x] ?? 10) * dt
     const agora = Math.floor(pos)
-    for (let y = Math.max(antes + 1, 0); y <= Math.min(agora, rows - 1); y++) c.glifo[y * cols + x] = sorteia(CODIGOS.length)
+    for (let y = Math.max(antes + 1, 0); y <= Math.min(agora, rows - 1); y++) gravar(c, x, y)
     let ras = c.rastro[x] ?? 12
     if (pos - ras >= rows) { // o fio saiu inteiro por baixo: pausa e recomeca com outra velocidade e outro comprimento
-      pos = -(c.pausaMin + Math.random() * (c.pausaMax - c.pausaMin)); c.vel[x] = velFio(); ras = rastroFio(); c.rastro[x] = ras
+      const pr = camadaFio(); c.prof[x] = pr
+      pos = -(c.pausaMin + Math.random() * (c.pausaMax - c.pausaMin)); c.vel[x] = velFio(pr); ras = rastroFio(pr); c.rastro[x] = ras
     }
     c.cab[x] = pos
+    const pr = c.prof[x] ?? 1
     for (let y = 0; y < rows; y++) {
       const i = y * cols + x
       const d = pos - y
       if (d >= 0 && d < ras) {
-        const b = d < 1 ? 1 : Math.pow(1 - d / ras, 1.4)
+        const b = (d < 1 ? 1 : Math.pow(1 - d / ras, 1.4)) * pr
         c.brilho[i] = b < 0.04 ? 0 : b
         if (d < 1) c.cabeca[i] = 1
-        else if (Math.random() < tremido) c.glifo[i] = sorteia(CODIGOS.length) // tremido
+        else if (d < 2.5 && pr >= 1) c.cabeca[i] = 2 // cometa: as casas logo atras da ponta brilham mais
+        else if ((c.letra[i] ?? 0) === 0 && Math.random() < tremido) c.glifo[i] = sorteia(CODIGOS.length) // tremido
       } else c.brilho[i] = 0
     }
   }
@@ -170,8 +208,9 @@ export function codificar(c: Chuva): string {
     }
     const b = c.brilho[i] ?? 0
     if (b <= 0) { w[k] = ESPACO; w[k + 1] = PADRAO; w[k + 2] = PADRAO; continue }
-    w[k] = CODIGOS[(c.glifo[i] ?? 0) % CODIGOS.length] ?? ESPACO
-    const base = c.cabeca[i] === 1 ? COR_CABECA : cor(Math.ceil(b * TONS) / TONS)
+    w[k] = (c.letra[i] ?? 0) !== 0 ? (c.letra[i] ?? ESPACO) : CODIGOS[(c.glifo[i] ?? 0) % CODIGOS.length] ?? ESPACO
+    const cab = c.cabeca[i] ?? 0
+    const base = cab === 1 ? (b >= 1 ? COR_CABECA : escala(COR_CABECA, b)) : cab === 2 ? COR_COMETA : cor(Math.ceil(b * TONS) / TONS)
     w[k + 1] = c.intensidade >= 1 ? base : escala(base, c.intensidade)
     w[k + 2] = PADRAO
   }
@@ -294,6 +333,13 @@ export function pinturaDaCaixa(texto: string, glifo: number): { start: number; e
 }
 
 let casa: string | undefined
+let quemLogin = ''
+const MENSAGEM_A_CADA_S = 45 // em media, uma mensagem escondida a cada 45 s na chuva de fundo
+const MENSAGENS = ['WAKE UP NEO', 'SIGA O COELHO BRANCO', 'NAO EXISTE COLHER', 'TOC TOC NEO', 'A MATRIX TEM VOCE', 'ZION ONLINE']
+export function sortearMensagem(): string {
+  const lista = quemLogin !== '' ? [...MENSAGENS, `WAKE UP ${quemLogin}`] : MENSAGENS
+  return lista[Math.floor(Math.random() * lista.length)] ?? 'WAKE UP NEO'
+}
 // Troca a densidade e refaz a chuva de fundo ja desenhada, no mesmo tamanho (o buraco do painel continua)
 function trocarDensidade(nova: Densidade): void {
   if (nova === densidade) return
@@ -302,7 +348,7 @@ function trocarDensidade(nova: Densidade): void {
     if (l.key !== 'chuva-fundo') continue
     const d = DENSIDADES[nova]
     const chuva = criar(l.chuva.cols, l.chuva.rows, d.decai, d.pausa, d.modelo, d.pausaMin, d.pausaMax)
-    chuva.intensidade = l.chuva.intensidade; chuva.buraco = l.chuva.buraco
+    chuva.intensidade = l.chuva.intensidade; chuva.buraco = l.chuva.buraco; chuva.ritmo = l.chuva.ritmo
     l.chuva = chuva; l.dens = nova
   }
 }
@@ -337,6 +383,7 @@ export const register: Register = on => {
     }
     await lerCaracteres()
     casa = home
+    quemLogin = (await $.env.get('USER').catch(() => undefined)) ?? ''
     const lerDensidade = async (): Promise<void> => {
       if (home === undefined) return
       try {
@@ -385,7 +432,8 @@ export const register: Register = on => {
         if (agora - l.ultimo < l.intervalo) continue
         const dt = Math.min(0.1, Math.max(0, (agora - l.ultimo) / 1000)) // tempo real desde o ultimo quadro
         l.ultimo = agora
-        avancar(l.chuva, dt)
+        avancar(l.chuva, dt * l.chuva.ritmo)
+        if (l.key === 'chuva-fundo' && Math.random() < dt / MENSAGEM_A_CADA_S) void plantarMensagem(l.chuva, sortearMensagem())
         l.ocupado = true
         const recusou = (): void => { l.recusas++; if (l.recusas > 30) lugares.delete(id) } // desmontado: para de animar
         $.ui.blit({ requestId: l.requestId, key: l.key, cells: codificar(l.chuva) })
@@ -443,6 +491,7 @@ export const register: Register = on => {
     const cols = Math.max(10, Math.min(512, e.props.columns))
     const rows = Math.max(1, Math.min(256, e.props.rows))
     const l = lugar(e.requestId, 'chuva-fundo', cols, rows, 0.93, FUNDO_MS, 0.35, FUNDO_INTENSIDADE, densidade)
+    l.chuva.ritmo = e.props.isWorking ? RITMO.trabalhando : RITMO.parado // acelera enquanto o Claude trabalha
     aplicarBuraco()
     return (
       <Box>

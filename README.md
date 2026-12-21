@@ -15,7 +15,7 @@ animada no fundo, tema verde, barra de status em painel e frases do filme enquan
 | Barra de status em painel | moldura com projeto, pasta, modelo, ramo do git (`±N` = arquivos alterados), hora, limites de uso com quanto falta para zerar, contexto, CPU, RAM e disco; a largura acompanha a janela |
 | Mensagem de abertura | "Wake up, <seu login>... ZION ONLINE" ao abrir a sessão |
 | 300 frases do "pensando" | "Seguindo o coelho branco", "Percebendo que não há colher"... |
-| Mod `chuva-matrix` | chuva animada **atrás da tela toda** (só nos espaços vazios: nunca cobre texto), chuva no cabeçalho de abertura, frase do "pensando" trocando a cada 30 s **sem repetir**, suas mensagens em verde fósforo, texto digitado em negrito com um caractere da chuva antes, frase da Matrix na caixa vazia e as dicas sob a caixa em português |
+| Mod `chuva-matrix` | chuva animada **atrás da tela toda** (só nos espaços vazios: nunca cobre texto) com **profundidade** (fios perto, vivos e rápidos com ponta de **cometa**; fios longe, apagados e lentos), que **acelera enquanto o Claude trabalha** e de vez em quando **escreve uma mensagem** ("WAKE UP NEO", o seu login...); chuva no cabeçalho de abertura, frase do "pensando" trocando a cada 30 s **sem repetir**, suas mensagens em verde fósforo, texto digitado em negrito com um caractere da chuva antes, frase da Matrix na caixa vazia e as dicas sob a caixa em português |
 
 **Windows Terminal** (pasta `windows-terminal/`): esquema de cores **Matrix Verde** e a **chuva como fundo animado**
 (GIF em loop) em todos os perfis — PowerShell 7, Windows PowerShell, Prompt de comando, WSL/Ubuntu, Git Bash.
@@ -58,8 +58,8 @@ Opções: `-SemFundo` (só as cores), `-Opacidade 0.15` (chuva mais apagada; pad
 faria), `-Desinstalar`. Ele usa um *fragmento* do Windows Terminal: não edita o `settings.json` de ninguém, e quem
 escolher outro esquema no próprio perfil continua com o dele. Feche e abra o Windows Terminal para ver.
 
-O GIF já vem pronto. Para gerar outro (tamanho, duração, fonte):
-`python3 windows-terminal/gerar-gif-chuva.py saida.gif --largura 1920 --altura 1080 --segundos 8`
+O GIF já vem pronto (densidade média, loop de 12 s, mesmo modelo da chuva do Claude Code). Para gerar outro:
+`python3 windows-terminal/gerar-gif-chuva.py saida.gif --densidade densa --largura 1920 --altura 1080`
 (precisa de Pillow e de uma fonte com katakana de meia largura, como a GNU Unifont).
 
 ## Personalizar
@@ -69,7 +69,7 @@ O GIF já vem pronto. Para gerar outro (tamanho, duração, fonte):
 | Brilho, negrito, moldura e fundo do painel; fuso da hora; VPN a mostrar | variáveis `MATRIX_ESCALA`, `MATRIX_NEGRITO`, `MATRIX_MOLDURA`, `MATRIX_FUNDO_PAINEL`, `MATRIX_TZ`, `MATRIX_VPN` (em `"env"` do `settings.json`); detalhes no topo de `claude-code/statusline-matrix.sh` |
 | Caracteres da chuva | `~/.claude/chuva-caracteres.txt` (o mod relê a cada 5 s) |
 | Frases do "pensando" | `spinnerVerbs` do `~/.claude/settings.json` (o mod relê a cada minuto) |
-| Densidade da chuva de fundo | comando **`/chuva densa`** (brilho que apaga com o tempo, ~16% da tela), **`/chuva media`** (padrão: fios iguais aos do GIF do Windows Terminal, ~7%) ou **`/chuva leve`** (~4%); vale na hora e fica gravado em `~/.claude/chuva-matrix.json` |
+| Densidade da chuva de fundo | comando **`/chuva densa`** (brilho que apaga com o tempo, ~16% da tela), **`/chuva media`** (padrão: fios com camadas e cometa, o mesmo modelo do GIF do Windows Terminal, ~5%) ou **`/chuva leve`** (~3%); vale na hora e fica gravado em `~/.claude/chuva-matrix.json` |
 | Cor das suas mensagens, transparência da chuva de fundo, intervalo das frases | constantes no topo de `plugin/chuva-matrix/hooks/register.tsx` (`COR_MINHAS_MENSAGENS`, `FUNDO_INTENSIDADE`, `TROCA_FRASE_MS`); depois `/reload-plugins` |
 
 ## O que não dá (limites do Claude Code)

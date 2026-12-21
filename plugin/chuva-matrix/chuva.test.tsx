@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { avancar, buracoDoPainel, caracteresDoTexto, codificar, criar, criarBaralho, DENSIDADES, fraseCaixaVazia, lerDensidadeDoTexto, pinturaDaCaixa, traduzirDica } from './hooks/register'
+import { avancar, buracoDoPainel, caracteresDoTexto, codificar, criar, criarBaralho, DENSIDADES, fraseCaixaVazia, lerDensidadeDoTexto, pinturaDaCaixa, plantarMensagem, RITMO, sortearMensagem, traduzirDica } from './hooks/register'
 
 const TOPO = { plugin: 'chuva-matrix', surface: 'terminal', component: 'Welcome' } as const
 
@@ -219,12 +219,51 @@ test('densidades: densa > media > leve, e o modelo fio igual ao GIF', () => {
   console.log(`acesas: densa ${Math.round(densa * 100)}% · media ${Math.round(media * 100)}% · leve ${Math.round(leve * 100)}%`)
   expect(densa).toBeGreaterThan(media)
   expect(media).toBeGreaterThan(leve)
-  expect(media).toBeGreaterThan(0.05)
-  expect(leve).toBeGreaterThan(0.02)
+  expect(media).toBeGreaterThan(0.035) // com a camada distante (fios curtos e apagados) a media fica em ~5%
+  expect(leve).toBeGreaterThan(0.015)
 })
 
 test('o comando /chuva entende as densidades com ou sem acento', () => {
   expect(lerDensidadeDoTexto(' Média ')).toBe('media')
   expect(lerDensidadeDoTexto('densa')).toBe('densa')
   expect(lerDensidadeDoTexto('forte')).toBeUndefined()
+})
+
+test('profundidade: ha fios perto (vivos) e longe (apagados)', () => {
+  const p = DENSIDADES.media
+  const c = criar(200, 40, p.decai, p.pausa, p.modelo, p.pausaMin, p.pausaMax)
+  for (let k = 0; k < 300; k++) avancar(c, 1 / 30)
+  const camadas = new Set<number>()
+  for (let x = 0; x < 200; x += 2) camadas.add(Math.round((c.prof[x] ?? 1) * 100))
+  expect(camadas.has(100)).toBe(true)
+  expect(camadas.has(42)).toBe(true)
+  let maxLonge = 0
+  for (let x = 0; x < 200; x += 2) if ((c.prof[x] ?? 1) < 1) for (let y = 0; y < 40; y++) maxLonge = Math.max(maxLonge, c.brilho[y * 200 + x] ?? 0)
+  expect(maxLonge).toBeLessThanOrEqual(0.43)
+})
+
+test('cometa: as casas logo atras da ponta ficam marcadas', () => {
+  const p = DENSIDADES.media
+  const c = criar(200, 40, p.decai, p.pausa, p.modelo, p.pausaMin, p.pausaMax)
+  let cometa = 0
+  for (let k = 0; k < 120; k++) { avancar(c, 1 / 30); for (const v of c.cabeca) if (v === 2) cometa++ }
+  expect(cometa).toBeGreaterThan(0)
+})
+
+test('mensagem escondida: a gota escreve o texto de cima para baixo', () => {
+  const p = DENSIDADES.media
+  const c = criar(60, 30, p.decai, p.pausa, p.modelo, p.pausaMin, p.pausaMax)
+  for (let x = 0; x < 60; x += 2) c.cab[x] = -20 // todas em pausa
+  expect(plantarMensagem(c, 'Wake up neo')).toBe(true)
+  const x = c.msg.findIndex(m => m !== '')
+  for (let k = 0; k < 200; k++) avancar(c, 1 / 30)
+  let col = ''
+  for (let y = 0; y < 30; y++) { const v = c.letra[y * 60 + x] ?? 0; if (v !== 0) col += String.fromCodePoint(v) }
+  expect(col).toContain('WAKE UP NEO')
+  expect(sortearMensagem().length).toBeGreaterThan(3)
+})
+
+test('ritmo: mais rapido trabalhando que parado', () => {
+  expect(RITMO.trabalhando).toBeGreaterThan(1)
+  expect(RITMO.parado).toBeLessThan(1)
 })
