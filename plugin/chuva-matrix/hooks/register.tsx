@@ -334,6 +334,7 @@ export function pinturaDaCaixa(texto: string, glifo: number): { start: number; e
 
 let casa: string | undefined
 let quemLogin = ''
+let ritmoAtual = RITMO.parado // o mesmo ritmo para o fundo e o cabecalho
 const MENSAGEM_A_CADA_S = 45 // em media, uma mensagem escondida a cada 45 s na chuva de fundo
 const MENSAGENS = ['WAKE UP NEO', 'SIGA O COELHO BRANCO', 'NAO EXISTE COLHER', 'TOC TOC NEO', 'A MATRIX TEM VOCE', 'ZION ONLINE']
 export function sortearMensagem(): string {
@@ -345,7 +346,7 @@ function trocarDensidade(nova: Densidade): void {
   if (nova === densidade) return
   densidade = nova
   for (const l of lugares.values()) {
-    if (l.key !== 'chuva-fundo') continue
+    if (l.key !== 'chuva-fundo' && l.key !== 'chuva-topo') continue // fundo e cabecalho: um plano so
     const d = DENSIDADES[nova]
     const chuva = criar(l.chuva.cols, l.chuva.rows, d.decai, d.pausa, d.modelo, d.pausaMin, d.pausaMax)
     chuva.intensidade = l.chuva.intensidade; chuva.buraco = l.chuva.buraco; chuva.ritmo = l.chuva.ritmo
@@ -432,6 +433,7 @@ export const register: Register = on => {
         if (agora - l.ultimo < l.intervalo) continue
         const dt = Math.min(0.1, Math.max(0, (agora - l.ultimo) / 1000)) // tempo real desde o ultimo quadro
         l.ultimo = agora
+        if (l.key === 'chuva-topo') l.chuva.ritmo = ritmoAtual
         avancar(l.chuva, dt * l.chuva.ritmo)
         if (l.key === 'chuva-fundo' && Math.random() < dt / MENSAGEM_A_CADA_S) void plantarMensagem(l.chuva, sortearMensagem())
         l.ocupado = true
@@ -454,7 +456,11 @@ export const register: Register = on => {
     let login = ''
     try { login = (await $.env.get('USER')) ?? '' } catch { login = '' } // sem a variavel, sai sem o nome
     const operador = login !== '' ? `  ·  operador ${login}` : '' // o login como esta (ex.: neo.anderson)
-    const chuva = p.isLive ? lugar(e.requestId, 'chuva-topo', cols, TOPO_LINHAS, 0.86).chuva : criar(cols, TOPO_LINHAS, 0.86)
+    // mesma chuva do fundo (modelo, densidade do /chuva, brilho e ritmo): um plano so
+    const d = DENSIDADES[densidade]
+    let chuva: Chuva
+    if (p.isLive) chuva = lugar(e.requestId, 'chuva-topo', cols, TOPO_LINHAS, d.decai, FUNDO_MS, d.pausa, FUNDO_INTENSIDADE, densidade).chuva
+    else { chuva = criar(cols, TOPO_LINHAS, d.decai, d.pausa, d.modelo, d.pausaMin, d.pausaMax); chuva.intensidade = FUNDO_INTENSIDADE }
     return (
       <Box flexDirection="column">
         <Raster key="chuva-topo" columns={cols} rows={TOPO_LINHAS} cells={codificar(chuva)} />
@@ -491,7 +497,8 @@ export const register: Register = on => {
     const cols = Math.max(10, Math.min(512, e.props.columns))
     const rows = Math.max(1, Math.min(256, e.props.rows))
     const l = lugar(e.requestId, 'chuva-fundo', cols, rows, 0.93, FUNDO_MS, 0.35, FUNDO_INTENSIDADE, densidade)
-    l.chuva.ritmo = e.props.isWorking ? RITMO.trabalhando : RITMO.parado // acelera enquanto o Claude trabalha
+    ritmoAtual = e.props.isWorking ? RITMO.trabalhando : RITMO.parado // acelera enquanto o Claude trabalha
+    l.chuva.ritmo = ritmoAtual
     aplicarBuraco()
     return (
       <Box>
