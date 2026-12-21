@@ -54,23 +54,83 @@ powershell -ExecutionPolicy Bypass -File .\windows-terminal\instalar.ps1        
 powershell -ExecutionPolicy Bypass -File .\windows-terminal\instalar.ps1 -TodosUsuarios   # todos do computador (como administrador)
 ```
 
-Opções: `-SemFundo` (só as cores), `-Opacidade 0.15` (chuva mais apagada; padrão 0.25), `-Simular` (mostra o que
-faria), `-Desinstalar`. Ele usa um *fragmento* do Windows Terminal: não edita o `settings.json` de ninguém, e quem
+Opções na seção [Comandos](#comandos). Ele usa um *fragmento* do Windows Terminal: não edita o `settings.json` de ninguém, e quem
 escolher outro esquema no próprio perfil continua com o dele. Feche e abra o Windows Terminal para ver.
 
 O GIF já vem pronto (densidade média, loop de 12 s, mesmo modelo da chuva do Claude Code). Para gerar outro:
 `python3 windows-terminal/gerar-gif-chuva.py saida.gif --densidade densa --largura 1920 --altura 1080`
 (precisa de Pillow e de uma fonte com katakana de meia largura, como a GNU Unifont).
 
-## Personalizar
+## Comandos
+
+### Dentro do Claude Code (digite na caixa de mensagem)
+
+| Comando | O que faz |
+|---|---|
+| `/chuva` | mostra como a chuva está (densidade e brilho) e a ajuda |
+| `/chuva densa` | muita chuva: o brilho de cada caractere apaga com o tempo (~16% da tela acesa) |
+| `/chuva media` | **padrão**: fios de comprimento próprio, camadas perto/longe e ponta de cometa, igual ao GIF do Windows Terminal (~5%) |
+| `/chuva leve` | os mesmos fios, com mais espaço entre eles (~3%) |
+| `/chuva clara` | chuva no brilho total (100%) |
+| `/chuva normal` | brilho padrão (70%): mais "transparente" sobre o fundo preto |
+| `/chuva escura` | chuva bem apagada (45%), para não disputar com o texto |
+| `/chuva brilho 55` | qualquer brilho de 10 a 100 (também aceita `/chuva 55%`) |
+| `/chuva densa escura` | densidade e tom juntos, em qualquer ordem |
+| `/tui fullscreen` | liga a tela cheia: **necessária para a chuva de fundo** (o instalador já liga) |
+| `/tui classic` | volta à tela comum (a chuva de fundo some; o resto continua) |
+| `/theme` | escolher o tema: selecione **Matrix Verde** (refaça depois de editar o tema) |
+| `/reload-plugins` | recarrega o mod numa sessão já aberta, depois de atualizar o repositório |
+| `/plugin install chuva-matrix --marketplace KduBroseguinOfc/matrix-claude-code` | instala só o mod, sem clonar nada |
+
+A escolha do `/chuva` vale na hora e fica gravada em `~/.claude/chuva-matrix.json` (`{"densidade": "media", "brilho": 70}`):
+dá para editar esse arquivo à mão também; o mod relê a cada 5 s.
+
+### No terminal (Linux, macOS ou WSL)
+
+| Comando | O que faz |
+|---|---|
+| `./claude-code/instalar.sh` | instala tudo no Claude Code do seu usuário (guarda cópia do `settings.json` antes) |
+| `./claude-code/instalar.sh --simular` | só mostra o que faria, sem gravar nada |
+| `./claude-code/instalar.sh --sem-mod` | instala tema, painel, abertura e frases, sem o mod da chuva |
+| `./claude-code/instalar.sh --sem-tela-cheia` | não liga a tela cheia (a chuva de fundo não aparece) |
+| `claude plugin uninstall chuva-matrix@matrix-claude-code` | desinstala o mod |
+| `claude plugin test plugin/chuva-matrix` | roda os testes do mod |
+| `python3 windows-terminal/gerar-gif-chuva.py saida.gif` | gera outro GIF de fundo; opções `--densidade densa\|media\|leve`, `--largura`, `--altura`, `--segundos` (padrão 12), `--fps`, `--fonte`, `--previa imagem.png` |
+
+### No Windows (PowerShell, dentro da pasta do repositório)
+
+| Comando | O que faz |
+|---|---|
+| `powershell -ExecutionPolicy Bypass -File .\windows-terminal\instalar.ps1` | esquema Matrix Verde + chuva animada de fundo no Windows Terminal, **só para você** |
+| `... instalar.ps1 -TodosUsuarios` | para **todos os usuários** do computador (abra o PowerShell como administrador) |
+| `... instalar.ps1 -SemFundo` | só as cores, sem a chuva de fundo |
+| `... instalar.ps1 -Opacidade 0.15` | chuva de fundo mais apagada (0.05 a 1; padrão 0.25); mais alto = mais forte |
+| `... instalar.ps1 -Simular` | só mostra o que faria |
+| `... instalar.ps1 -Desinstalar` | remove (junte `-TodosUsuarios` se instalou assim) |
+
+Depois de instalar ou mudar, **feche e abra** o Windows Terminal.
+
+### Barra de status (variáveis de ambiente)
+
+Coloque em `"env"` do `~/.claude/settings.json` (ex.: `"env": {"MATRIX_TZ": "America/Sao_Paulo"}`):
+
+| Variável | Padrão | O que faz |
+|---|---|---|
+| `MATRIX_ESCALA` | `85` | brilho das cores do painel, em %: menor = mais escuro, maior = mais claro (todas na mesma proporção) |
+| `MATRIX_NEGRITO` | `1` | `1` = texto do painel em negrito; `0` = normal |
+| `MATRIX_MOLDURA` | `grossa` | `grossa` (┏━┓) ou `fina` (┌─┐) |
+| `MATRIX_FUNDO_PAINEL` | vazio | cor de fundo do painel em `R;G;B` (ex.: `0;0;0`); vazio = sem fundo |
+| `MATRIX_TZ` | o da máquina | fuso da hora (ex.: `America/Sao_Paulo`) |
+| `MATRIX_VPN` | vazio | interface de VPN a mostrar (ex.: `wg0`); vazio = não mostra |
+
+### Outros ajustes
 
 | O quê | Onde |
 |---|---|
-| Brilho, negrito, moldura e fundo do painel; fuso da hora; VPN a mostrar | variáveis `MATRIX_ESCALA`, `MATRIX_NEGRITO`, `MATRIX_MOLDURA`, `MATRIX_FUNDO_PAINEL`, `MATRIX_TZ`, `MATRIX_VPN` (em `"env"` do `settings.json`); detalhes no topo de `claude-code/statusline-matrix.sh` |
-| Caracteres da chuva | `~/.claude/chuva-caracteres.txt` (o mod relê a cada 5 s) |
-| Frases do "pensando" | `spinnerVerbs` do `~/.claude/settings.json` (o mod relê a cada minuto) |
-| Densidade da chuva de fundo | comando **`/chuva densa`** (brilho que apaga com o tempo, ~16% da tela), **`/chuva media`** (padrão: fios com camadas e cometa, o mesmo modelo do GIF do Windows Terminal, ~5%) ou **`/chuva leve`** (~3%); vale na hora e fica gravado em `~/.claude/chuva-matrix.json` |
-| Cor das suas mensagens, transparência da chuva de fundo, intervalo das frases | constantes no topo de `plugin/chuva-matrix/hooks/register.tsx` (`COR_MINHAS_MENSAGENS`, `FUNDO_INTENSIDADE`, `TROCA_FRASE_MS`); depois `/reload-plugins` |
+| Caracteres da chuva | `~/.claude/chuva-caracteres.txt` (separados por espaço; o mod relê a cada 5 s; só caracteres de largura simples) |
+| Frases do "pensando" | `spinnerVerbs` do `~/.claude/settings.json` (o mod relê a cada minuto; troca a cada 30 s, sem repetir) |
+| Cor das suas mensagens, intervalo das frases, frequência das mensagens escondidas | constantes no topo de `plugin/chuva-matrix/hooks/register.tsx` (`COR_MINHAS_MENSAGENS`, `TROCA_FRASE_MS`, `MENSAGEM_A_CADA_S`); depois `/reload-plugins` |
+| Cores do Claude Code | `~/.claude/themes/matrix-verde.json`; depois `/theme` e escolha "Matrix Verde" de novo |
 
 ## O que não dá (limites do Claude Code)
 

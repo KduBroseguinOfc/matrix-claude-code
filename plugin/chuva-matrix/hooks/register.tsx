@@ -25,7 +25,9 @@ const QUADRO_MS = 1000 / 120 // ate 120 repinturas por segundo (o terminal mostr
 const REF_S = 0.05 // decai e tremido sao calibrados para um quadro de 50 ms; o tempo real corrige
 const FUNDO_MS = 1000 / 30 // o fundo cobre a janela inteira: 30 quadros por segundo bastam e poupam CPU e rede
 const PAINEL_RECUO = 2 // colunas que o Claude Code deixa antes da barra de status
-const FUNDO_INTENSIDADE = 0.7 // fundo cerca de 30% mais apagado que o topo (mais "transparente" sobre o fundo preto)
+const FUNDO_INTENSIDADE = 0.7 // tom padrao da chuva: 70% do brilho (mais "transparente" sobre o fundo preto)
+export const TONS_CHUVA = { clara: 1, normal: 0.7, escura: 0.45 } as const // /chuva clara | normal | escura
+let brilho = FUNDO_INTENSIDADE // tom atual (0.1 a 1); /chuva brilho 10-100 para ajuste fino
 const TONS = 8 // brilho em 8 tons: a celula so muda de cor ao trocar de tom (o terminal so manda o que mudou)
 const ARQUIVO_CARACTERES = '/.claude/chuva-caracteres.txt' // dentro do HOME; relido a cada 5 s
 const COR_CABECA = 0xd8ffd8
@@ -72,7 +74,7 @@ export const DENSIDADES: Readonly<Record<Densidade, { modelo: 'decai' | 'fio'; d
   leve: { modelo: 'fio', decai: 0.93, pausa: 0, pausaMin: 15, pausaMax: 70 },
 }
 let densidade: Densidade = 'media'
-const ARQUIVO_DENSIDADE = '/.claude/chuva-matrix.json' // dentro do HOME: {"densidade": "densa" | "media" | "leve"}
+const ARQUIVO_DENSIDADE = '/.claude/chuva-matrix.json' // dentro do HOME: {"densidade": "densa"|"media"|"leve", "brilho": 10-100}
 
 export function criar(cols: number, rows: number, decai: number, pausa = 4, modelo: 'decai' | 'fio' = 'decai', pausaMin = 12, pausaMax = 45): Chuva {
   const n = cols * rows
@@ -352,6 +354,28 @@ function trocarDensidade(nova: Densidade): void {
     l.chuva = chuva; l.dens = nova
   }
 }
+// Le os argumentos do /chuva: densidade e/ou tom, em qualquer ordem ("densa escura", "brilho 55", "media clara")
+export function lerComandoChuva(args: string): { densidade?: Densidade; brilho?: number; erro?: string } {
+  const r: { densidade?: Densidade; brilho?: number; erro?: string } = {}
+  const partes = args.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/\s+/).filter(x => x !== '')
+  for (let i = 0; i < partes.length; i++) {
+    const t = partes[i] ?? ''
+    if (t in DENSIDADES) { r.densidade = t as Densidade; continue }
+    if (t in TONS_CHUVA) { r.brilho = TONS_CHUVA[t as keyof typeof TONS_CHUVA]; continue }
+    const num = t === 'brilho' || t === 'tom' ? partes[++i] : t
+    const n = Number((num ?? '').replace('%', ''))
+    if (Number.isFinite(n) && n >= 10 && n <= 100) { r.brilho = Math.round(n) / 100; continue }
+    r.erro = `nao entendi "${t}"`; break
+  }
+  return r
+}
+
+// Troca o tom da chuva de fundo na hora
+function trocarBrilho(novo: number): void {
+  brilho = Math.min(1, Math.max(0.1, novo))
+  for (const l of lugares.values()) if (l.key === 'chuva-fundo') l.chuva.intensidade = brilho
+}
+
 export function lerDensidadeDoTexto(arg: string): Densidade | undefined {
   const t = arg.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
   return t in DENSIDADES ? (t as Densidade) : undefined
@@ -387,13 +411,14 @@ export const register: Register = on => {
     const lerDensidade = async (): Promise<void> => {
       if (home === undefined) return
       try {
-        const d = (JSON.parse(String(await $.fs.read(`${home}${ARQUIVO_DENSIDADE}`))) as { densidade?: unknown }).densidade
-        if (typeof d === 'string' && d in DENSIDADES) trocarDensidade(d as Densidade)
+        const cfg = JSON.parse(String(await $.fs.read(`${home}${ARQUIVO_DENSIDADE}`))) as { densidade?: unknown; brilho?: unknown }
+        if (typeof cfg.densidade === 'string' && cfg.densidade in DENSIDADES) trocarDensidade(cfg.densidade as Densidade)
+        if (typeof cfg.brilho === 'number' && cfg.brilho >= 10 && cfg.brilho <= 100 && Math.abs(cfg.brilho / 100 - brilho) > 0.001) trocarBrilho(cfg.brilho / 100)
       } catch { /* sem o arquivo: fica a padrao */ }
     }
     await lerDensidade()
     $.clock.every(5000, () => { void lerDensidade() })
-    await $.command.register({ name: 'chuva', description: 'Densidade da chuva da Matrix: densa, media ou leve', argumentHint: '[densa|media|leve]' })
+    await $.command.register({ name: 'chuva', description: 'Chuva da Matrix: densidade (densa, media, leve) e tom (clara, normal, escura ou brilho 10-100)', argumentHint: '[densa|media|leve] [clara|normal|escura|brilho N]' })
     const lerFrases = async (): Promise<void> => {
       if (home === undefined) return
       try {
@@ -488,7 +513,7 @@ export const register: Register = on => {
     const { Box, Raster } = $.ui.resolve(e)
     const cols = Math.max(10, Math.min(512, e.props.columns))
     const rows = Math.max(1, Math.min(256, e.props.rows))
-    const l = lugar(e.requestId, 'chuva-fundo', cols, rows, 0.93, FUNDO_MS, 0.35, FUNDO_INTENSIDADE, densidade)
+    const l = lugar(e.requestId, 'chuva-fundo', cols, rows, 0.93, FUNDO_MS, 0.35, brilho, densidade)
     ritmoAtual = e.props.isWorking ? RITMO.trabalhando : RITMO.parado // acelera enquanto o Claude trabalha
     l.chuva.ritmo = ritmoAtual
     aplicarBuraco()
@@ -539,13 +564,16 @@ export const register: Register = on => {
   on('ui.render', { component: 'Placeholder' }, ($, e, next) =>
     next({ ...e, props: { ...e.props, text: fraseCaixaVazia(e.props.sessionId) } }))
 
-  // /chuva [densa|media|leve]: mostra ou troca a densidade da chuva de fundo (vale na hora e fica gravada)
+  // /chuva [densa|media|leve] [clara|normal|escura|brilho N]: mostra ou troca a chuva de fundo (vale na hora e fica gravada)
   on('command.run', { command: 'chuva' }, async ($, e) => {
-    if (e.args.trim() === '') return { text: `Chuva de fundo: ${densidade}. Use /chuva densa, /chuva media ou /chuva leve.` }
-    const nova = lerDensidadeDoTexto(e.args)
-    if (nova === undefined) return { text: `Densidade desconhecida: "${e.args.trim()}". Use densa, media ou leve.` }
-    trocarDensidade(nova)
-    if (casa !== undefined) await $.fs.write(`${casa}${ARQUIVO_DENSIDADE}`, `${JSON.stringify({ densidade: nova })}\n`).catch(() => undefined)
-    return { text: `Chuva de fundo: ${nova}.` }
+    const atual = (): string => `densidade ${densidade}, brilho ${Math.round(brilho * 100)}%`
+    const ajuda = 'Use /chuva densa|media|leve para a quantidade e /chuva clara|normal|escura ou /chuva brilho 10-100 para o tom (pode juntar: /chuva densa escura).'
+    if (e.args.trim() === '') return { text: `Chuva de fundo: ${atual()}. ${ajuda}` }
+    const r = lerComandoChuva(e.args)
+    if (r.erro !== undefined || (r.densidade === undefined && r.brilho === undefined)) return { text: `Comando nao reconhecido (${r.erro ?? e.args.trim()}). ${ajuda}` }
+    if (r.densidade !== undefined) trocarDensidade(r.densidade)
+    if (r.brilho !== undefined) trocarBrilho(r.brilho)
+    if (casa !== undefined) await $.fs.write(`${casa}${ARQUIVO_DENSIDADE}`, `${JSON.stringify({ densidade, brilho: Math.round(brilho * 100) })}\n`).catch(() => undefined)
+    return { text: `Chuva de fundo: ${atual()}.` }
   })
 }

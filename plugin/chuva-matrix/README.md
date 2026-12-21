@@ -9,7 +9,13 @@ Instalar (dentro do Claude Code):
 /plugin install chuva-matrix --marketplace KduBroseguinOfc/matrix-claude-code
 ```
 
-Densidade da chuva de fundo: `/chuva densa`, `/chuva media` (padrão, igual ao GIF do Windows Terminal) ou `/chuva leve`.
+Comandos:
+
+- `/chuva densa`, `/chuva media` (padrão, igual ao GIF do Windows Terminal) ou `/chuva leve`: quantidade de chuva;
+- `/chuva clara` (100%), `/chuva normal` (70%), `/chuva escura` (45%) ou `/chuva brilho 10-100`: tom da chuva;
+- juntos, em qualquer ordem: `/chuva densa escura`; `/chuva` sozinho mostra como está.
+
+A escolha fica em `~/.claude/chuva-matrix.json`.
 
 Precisa do Claude Code em tela cheia (`/tui fullscreen`) para a chuva de fundo. Caracteres em
 `~/.claude/chuva-caracteres.txt` (opcional) e frases em `spinnerVerbs` do `~/.claude/settings.json` (opcional).

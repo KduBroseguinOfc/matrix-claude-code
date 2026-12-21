@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { avancar, buracoDoPainel, caracteresDoTexto, codificar, criar, criarBaralho, DENSIDADES, fraseCaixaVazia, lerDensidadeDoTexto, pinturaDaCaixa, plantarMensagem, RITMO, sortearMensagem, traduzirDica } from './hooks/register'
+import { avancar, buracoDoPainel, caracteresDoTexto, codificar, criar, criarBaralho, DENSIDADES, fraseCaixaVazia, lerComandoChuva, lerDensidadeDoTexto, pinturaDaCaixa, plantarMensagem, RITMO, sortearMensagem, traduzirDica } from './hooks/register'
 
 const TOPO = { plugin: 'chuva-matrix', surface: 'terminal', component: 'Welcome' } as const
 
@@ -265,4 +265,14 @@ test('mensagem escondida: a gota escreve o texto de cima para baixo', () => {
 test('ritmo: mais rapido trabalhando que parado', () => {
   expect(RITMO.trabalhando).toBeGreaterThan(1)
   expect(RITMO.parado).toBeLessThan(1)
+})
+
+test('o /chuva entende densidade e tom, juntos ou separados', () => {
+  expect(lerComandoChuva('densa')).toEqual({ densidade: 'densa' })
+  expect(lerComandoChuva('Escura')).toEqual({ brilho: 0.45 })
+  expect(lerComandoChuva('media clara')).toEqual({ densidade: 'media', brilho: 1 })
+  expect(lerComandoChuva('brilho 55')).toEqual({ brilho: 0.55 })
+  expect(lerComandoChuva('leve 30%')).toEqual({ densidade: 'leve', brilho: 0.3 })
+  expect(lerComandoChuva('tom 5').erro).toBeDefined()
+  expect(lerComandoChuva('forte').erro).toBeDefined()
 })
