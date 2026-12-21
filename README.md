@@ -3,7 +3,11 @@
 Visual "Matrix" completo para o **Claude Code** (terminal) e para o **Windows Terminal**: chuva de código verde
 animada no fundo, tema verde, barra de status em painel e frases do filme enquanto o Claude pensa.
 
-![Prévia da chuva](docs/chuva-previa.png)
+![Claude Code com o visual Matrix: chuva de fundo, caixa de digitação e barra de status em painel](docs/claude-code-matrix.png)
+
+*Claude Code com o visual Matrix no Windows Terminal (print real; o login e a pasta foram trocados por exemplos).*
+
+![Prévia da chuva usada como fundo do Windows Terminal](docs/chuva-previa.png)
 
 ## O que vem
 
