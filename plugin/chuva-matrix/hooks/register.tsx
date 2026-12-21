@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
 // Chuva da Matrix animada no Claude Code (terminal):
-//  - no TOPO da sessao, no lugar do logo de abertura (componente Welcome);
+//  - no TOPO da sessao, no lugar do logo: so o texto "ZION ONLINE" (a chuva ali e a do fundo; componente Welcome);
 //  - ATRAS da janela inteira, como plano de fundo (componente Underlay, so na
 //    tela cheia): o terminal so pinta a chuva onde a tela esta vazia, nunca em cima de texto, borda
 //    ou do que se digita, com uma casa de folga de cada lado: o texto fica num "balao" sem chuva.
@@ -23,7 +23,6 @@ const PADRAO = 0x01000000 // cor padrao do terminal (fundo)
 const ESPACO = 0x20
 const QUADRO_MS = 1000 / 120 // ate 120 repinturas por segundo (o terminal mostra umas 60 e junta o resto)
 const REF_S = 0.05 // decai e tremido sao calibrados para um quadro de 50 ms; o tempo real corrige
-const TOPO_LINHAS = 8
 const FUNDO_MS = 1000 / 30 // o fundo cobre a janela inteira: 30 quadros por segundo bastam e poupam CPU e rede
 const PAINEL_RECUO = 2 // colunas que o Claude Code deixa antes da barra de status
 const FUNDO_INTENSIDADE = 0.7 // fundo cerca de 30% mais apagado que o topo (mais "transparente" sobre o fundo preto)
@@ -334,7 +333,7 @@ export function pinturaDaCaixa(texto: string, glifo: number): { start: number; e
 
 let casa: string | undefined
 let quemLogin = ''
-let ritmoAtual = RITMO.parado // o mesmo ritmo para o fundo e o cabecalho
+let ritmoAtual = RITMO.parado // ritmo atual da chuva de fundo
 const MENSAGEM_A_CADA_S = 45 // em media, uma mensagem escondida a cada 45 s na chuva de fundo
 const MENSAGENS = ['WAKE UP NEO', 'SIGA O COELHO BRANCO', 'NAO EXISTE COLHER', 'TOC TOC NEO', 'A MATRIX TEM VOCE', 'ZION ONLINE']
 export function sortearMensagem(): string {
@@ -346,7 +345,7 @@ function trocarDensidade(nova: Densidade): void {
   if (nova === densidade) return
   densidade = nova
   for (const l of lugares.values()) {
-    if (l.key !== 'chuva-fundo' && l.key !== 'chuva-topo') continue // fundo e cabecalho: um plano so
+    if (l.key !== 'chuva-fundo') continue
     const d = DENSIDADES[nova]
     const chuva = criar(l.chuva.cols, l.chuva.rows, d.decai, d.pausa, d.modelo, d.pausaMin, d.pausaMax)
     chuva.intensidade = l.chuva.intensidade; chuva.buraco = l.chuva.buraco; chuva.ritmo = l.chuva.ritmo
@@ -433,7 +432,6 @@ export const register: Register = on => {
         if (agora - l.ultimo < l.intervalo) continue
         const dt = Math.min(0.1, Math.max(0, (agora - l.ultimo) / 1000)) // tempo real desde o ultimo quadro
         l.ultimo = agora
-        if (l.key === 'chuva-topo') l.chuva.ritmo = ritmoAtual
         avancar(l.chuva, dt * l.chuva.ritmo)
         if (l.key === 'chuva-fundo' && Math.random() < dt / MENSAGEM_A_CADA_S) void plantarMensagem(l.chuva, sortearMensagem())
         l.ocupado = true
@@ -450,20 +448,14 @@ export const register: Register = on => {
   // Topo da sessao: chuva + uma linha com versao, modelo, plano e pasta
   on('ui.render', { component: 'Welcome' }, async ($, e, next) => {
     if (e.surface !== 'terminal') return next(e)
-    const { Box, Text, Raster } = $.ui.resolve(e)
-    const cols = Math.max(20, Math.min(240, (e.viewport?.columns ?? 80) - 2))
+    const { Box, Text } = $.ui.resolve(e)
     const p = e.props
     let login = ''
     try { login = (await $.env.get('USER')) ?? '' } catch { login = '' } // sem a variavel, sai sem o nome
     const operador = login !== '' ? `  ·  operador ${login}` : '' // o login como esta (ex.: neo.anderson)
-    // mesma chuva do fundo (modelo, densidade do /chuva, brilho e ritmo): um plano so
-    const d = DENSIDADES[densidade]
-    let chuva: Chuva
-    if (p.isLive) chuva = lugar(e.requestId, 'chuva-topo', cols, TOPO_LINHAS, d.decai, FUNDO_MS, d.pausa, FUNDO_INTENSIDADE, densidade).chuva
-    else { chuva = criar(cols, TOPO_LINHAS, d.decai, d.pausa, d.modelo, d.pausaMin, d.pausaMax); chuva.intensidade = FUNDO_INTENSIDADE }
+    // sem chuva propria: a chuva atras do cabecalho e a do fundo (um plano so)
     return (
       <Box flexDirection="column">
-        <Raster key="chuva-topo" columns={cols} rows={TOPO_LINHAS} cells={codificar(chuva)} />
         <Text color="claude" bold>{`  ZION ONLINE${operador}  ·  Claude Code v${p.version}`}</Text>
         <Text color="inactive">{`  ${p.model}  ·  ${p.plan}  ·  ${p.cwd}`}</Text>
       </Box>

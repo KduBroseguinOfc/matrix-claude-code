@@ -4,14 +4,13 @@ import { avancar, buracoDoPainel, caracteresDoTexto, codificar, criar, criarBara
 
 const TOPO = { plugin: 'chuva-matrix', surface: 'terminal', component: 'Welcome' } as const
 
-test('o topo desenha a chuva e a linha de versao', async ($, on) => {
+test('o topo mostra so o texto, sem chuva propria (a chuva e a do fundo)', async ($, on) => {
   on('env.get', () => ({ value: 'neo.anderson' }))
   const ui = await $.ui.mount({
     ...TOPO,
     props: { version: '2.1.337', model: 'Opus 5.5', plan: 'Max', cwd: '/home/neo/projeto', agent: null, isLive: true },
   })
-  const raster = await ui.find({ key: 'chuva-topo' })
-  expect(raster).toBeDefined()
+  expect(await ui.find({ key: 'chuva-topo' })).toBeUndefined()
   expect(await ui.find({ type: 'Text', text: /ZION ONLINE  ·  operador neo\.anderson/ })).toBeDefined()
   await ui.unmount()
 })
