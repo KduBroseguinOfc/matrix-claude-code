@@ -1,0 +1,12 @@
+{
+  "name": "matrix-claude-code",
+  "owner": {
+    "name": "KduBroseguinOfc"
+  },
+  "plugins": [
+    {
+      "name": "chuva-matrix",
+      "source": "./plugin/chuva-matrix"
+    }
+  ]
+}

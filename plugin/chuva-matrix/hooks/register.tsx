@@ -1,0 +1,414 @@
+import { atom, read, update } from 'claude-code'
+import type { Register } from 'claude-code'
+
+// Chuva da Matrix animada no Claude Code (terminal):
+//  - no TOPO da sessao, no lugar do logo de abertura (componente Welcome);
+//  - ATRAS da janela inteira, como plano de fundo (componente Underlay, so na
+//    tela cheia): o terminal so pinta a chuva onde a tela esta vazia, nunca em cima de texto, borda
+//    ou do que se digita, com uma casa de folga de cada lado: o texto fica num "balao" sem chuva.
+//  - frase do "pensando" trocada a cada 30 s, sem repetir ate passar por todas (componente Spinner);
+//  - dicas sob a caixa de digitacao em portugues (componente PromptHint).
+//  - as mensagens que a pessoa digita numa cor propria, diferente da das respostas (componente UserMessage);
+//  - na caixa de digitacao: o texto em negrito e na mesma cor, um caractere da chuva antes dele trocando
+//    sozinho ($.prompt.paint) e uma frase da Matrix no lugar do exemplo da caixa vazia (Placeholder).
+// Cada lugar e uma grade de caracteres (Raster) repintada ~15 vezes por segundo com $.ui.blit.
+// Como no filme: so a cabeca de cada coluna anda (quase branca), o rastro apaga aos poucos,
+// cada coluna cai numa velocidade, alguns caracteres do rastro trocam ("tremido") e ha pausas
+// entre as gotas.
+
+const GLIFOS = 'ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾂﾃﾅﾆﾇﾈﾊﾋﾎﾏﾐﾑﾒﾓﾔﾕﾗﾘﾜ012345789Z:'
+const PADRAO_CODIGOS: number[] = Array.from(GLIFOS, ch => ch.codePointAt(0) ?? 0x30)
+let CODIGOS: number[] = PADRAO_CODIGOS
+const PADRAO = 0x01000000 // cor padrao do terminal (fundo)
+const ESPACO = 0x20
+const QUADRO_MS = 1000 / 120 // ate 120 repinturas por segundo (o terminal mostra umas 60 e junta o resto)
+const REF_S = 0.05 // decai e tremido sao calibrados para um quadro de 50 ms; o tempo real corrige
+const TOPO_LINHAS = 8
+const FUNDO_MS = 1000 / 30 // o fundo cobre a janela inteira: 30 quadros por segundo bastam e poupam CPU e rede
+const PAINEL_RECUO = 2 // colunas que o Claude Code deixa antes da barra de status
+const FUNDO_INTENSIDADE = 0.7 // fundo cerca de 30% mais apagado que o topo (mais "transparente" sobre o fundo preto)
+const TONS = 8 // brilho em 8 tons: a celula so muda de cor ao trocar de tom (o terminal so manda o que mudou)
+const ARQUIVO_CARACTERES = '/.claude/chuva-caracteres.txt' // dentro do HOME; relido a cada 5 s
+const COR_CABECA = 0xd8ffd8
+
+type Chuva = {
+  cols: number
+  rows: number
+  decai: number // quanto o brilho cai a cada 50 ms (0.86 = rastro longo)
+  pausa: number // pausa maxima antes de uma gota recomecar, em alturas da area (4 = rala; 0.8 = tela cheia)
+  buraco?: { x0: number; x1: number; y0: number; y1: number } // retangulo sem chuva (o painel da barra de status)
+  intensidade: number // 1 = brilho total; menos que 1 apaga a chuva (efeito de transparencia sobre o fundo preto)
+  cab: Float32Array // fileira da cabeca de cada coluna (negativo = pausa antes de cair)
+  vel: Float32Array // fileiras por segundo
+  brilho: Float32Array // 0..1 por celula
+  glifo: Uint16Array // indice em CODIGOS
+  cabeca: Uint8Array // 1 onde esta a cabeca neste quadro
+}
+
+const sorteia = (n: number): number => Math.floor(Math.random() * n)
+const novaVel = (): number => 8 + Math.random() * 10 // fileiras por SEGUNDO (8 a 18), seja qual for o quadro
+
+export function criar(cols: number, rows: number, decai: number, pausa = 4): Chuva {
+  const n = cols * rows
+  const c: Chuva = {
+    cols, rows, decai, pausa, intensidade: 1,
+    cab: new Float32Array(cols), vel: new Float32Array(cols),
+    brilho: new Float32Array(n), glifo: new Uint16Array(n), cabeca: new Uint8Array(n),
+  }
+  for (let x = 0; x < cols; x++) { c.cab[x] = -Math.random() * rows * Math.max(1, pausa); c.vel[x] = novaVel() }
+  for (let i = 0; i < n; i++) c.glifo[i] = sorteia(CODIGOS.length)
+  for (let k = 0; k < Math.max(80, rows * 4); k++) avancar(c, REF_S) // ja comeca chovendo (a tela cheia de saida)
+  return c
+}
+
+export function avancar(c: Chuva, dt: number): void {
+  const { cols, rows } = c
+  const fator = Math.pow(c.decai, dt / REF_S)
+  const tremido = 0.015 * (dt / REF_S)
+  for (let i = 0; i < c.brilho.length; i++) {
+    const b = (c.brilho[i] ?? 0) * fator
+    c.brilho[i] = b < 0.05 ? 0 : b
+    if (b >= 0.05 && Math.random() < tremido) c.glifo[i] = sorteia(CODIGOS.length) // tremido
+  }
+  c.cabeca.fill(0)
+  for (let x = 0; x < cols; x += 2) { // uma coluna vazia entre duas de chuva, como no filme
+    const antes = Math.floor(c.cab[x] ?? 0)
+    const pos = (c.cab[x] ?? 0) + (c.vel[x] ?? 10) * dt
+    c.cab[x] = pos
+    const agora = Math.floor(pos)
+    for (let y = Math.max(antes + 1, 0); y <= Math.min(agora, rows - 1); y++) {
+      const i = y * cols + x
+      c.glifo[i] = sorteia(CODIGOS.length) // a cabeca grava um caractere novo por onde passa
+      c.brilho[i] = 1
+    }
+    if (agora >= 0 && agora < rows) { const i = agora * cols + x; c.brilho[i] = 1; c.cabeca[i] = 1 }
+    if (agora >= rows + 2) { c.cab[x] = -(Math.min(rows, 8) + Math.random() * rows * c.pausa); c.vel[x] = novaVel() } // pausa e recomeca
+  }
+}
+
+// Escurece a cor inteira por igual (o "transparente" sobre o fundo preto)
+const escala = (rgb: number, f: number): number =>
+  (Math.round(((rgb >> 16) & 255) * f) << 16) | (Math.round(((rgb >> 8) & 255) * f) << 8) | Math.round((rgb & 255) * f)
+const cor = (b: number): number => (Math.round(40 + 215 * b) << 8) | Math.round(14 + 51 * b)
+
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+const ch = (v: number): string => B64[v & 63] ?? 'A'
+function base64(u: Uint8Array): string {
+  const nativo = (u as unknown as { toBase64?: () => string }).toBase64
+  if (typeof nativo === 'function') return nativo.call(u)
+  const g = (k: number): number => u[k] ?? 0
+  let s = ''
+  let i = 0
+  for (; i + 2 < u.length; i += 3) {
+    const v = (g(i) << 16) | (g(i + 1) << 8) | g(i + 2)
+    s += ch(v >> 18) + ch(v >> 12) + ch(v >> 6) + ch(v)
+  }
+  const r = u.length - i
+  if (r === 1) { const v = g(i) << 16; s += ch(v >> 18) + ch(v >> 12) + '==' }
+  if (r === 2) { const v = (g(i) << 16) | (g(i + 1) << 8); s += ch(v >> 18) + ch(v >> 12) + ch(v >> 6) + '=' }
+  return s
+}
+
+export function codificar(c: Chuva): string {
+  const n = c.cols * c.rows
+  const w = new Uint32Array(n * 3)
+  const bur = c.buraco
+  for (let i = 0; i < n; i++) {
+    const k = i * 3
+    if (bur !== undefined) {
+      const x = i % c.cols; const y = (i - x) / c.cols
+      if (x >= bur.x0 && x < bur.x1 && y >= bur.y0 && y < bur.y1) { w[k] = ESPACO; w[k + 1] = PADRAO; w[k + 2] = PADRAO; continue }
+    }
+    const b = c.brilho[i] ?? 0
+    if (b <= 0) { w[k] = ESPACO; w[k + 1] = PADRAO; w[k + 2] = PADRAO; continue }
+    w[k] = CODIGOS[(c.glifo[i] ?? 0) % CODIGOS.length] ?? ESPACO
+    const base = c.cabeca[i] === 1 ? COR_CABECA : cor(Math.ceil(b * TONS) / TONS)
+    w[k + 1] = c.intensidade >= 1 ? base : escala(base, c.intensidade)
+    w[k + 2] = PADRAO
+  }
+  return base64(new Uint8Array(w.buffer))
+}
+
+// Caracteres do arquivo: separados por espaco, linhas com # ignoradas; so os de largura 1 do BMP
+// (o terminal recusa o desenho inteiro com um caractere largo, como emoji ou katakana de largura cheia).
+export function caracteresDoTexto(texto: string): number[] {
+  const largo = (cp: number): boolean =>
+    (cp >= 0x1100 && cp <= 0x115f) || (cp >= 0x2e80 && cp <= 0xa4cf) || (cp >= 0xac00 && cp <= 0xd7a3) ||
+    (cp >= 0xf900 && cp <= 0xfaff) || (cp >= 0xfe30 && cp <= 0xfe4f) || (cp >= 0xff00 && cp <= 0xff60) ||
+    (cp >= 0xffe0 && cp <= 0xffe6)
+  const lista: number[] = []
+  for (const linha of texto.split('\n')) {
+    if (linha.trim().startsWith('#')) continue
+    for (const pedaco of linha.split(/\s+/)) {
+      const cp = pedaco.codePointAt(0)
+      if (cp === undefined || cp < 0x21 || cp > 0xffff || (cp >= 0xd800 && cp <= 0xdfff)) continue
+      if ((cp >= 0x0300 && cp <= 0x036f) || largo(cp)) continue
+      lista.push(cp)
+    }
+  }
+  return lista.length > 0 ? lista : PADRAO_CODIGOS
+}
+
+// Dicas sob a caixa de digitacao em portugues. O "⏵⏵ auto mode on" NAO chega ao mod: o Claude Code
+// desenha o nome do modo fora do texto da dica (conferido em 18/12/2026), entao ele fica em ingles.
+const TRADUCOES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/auto\s+mode\s+on/gi, 'modo automático'],
+  [/accept\s+edits\s+on/gi, 'aceitar edições'],
+  [/plan\s+mode\s+on/gi, 'modo de planejamento'],
+  [/bypass\s+permissions\s+on/gi, 'sem pedir permissão'],
+  [/\(\s*shift\s*\+\s*tab\s+to\s+cycle\s*\)/gi, '(shift+tab troca)'],
+  [/esc\s+to\s+interrupt/gi, 'esc interrompe'],
+  [/\?\s+for\s+shortcuts/gi, '? atalhos'],
+  [/(\d+)\s+agents\b/gi, '$1 agentes'],
+  [/(\d+)\s+agent\b/gi, '$1 agente'],
+]
+const COR_DO_MODO: Readonly<Record<string, string>> = {
+  'modo automático': 'warning', 'aceitar edições': 'autoAccept', 'modo de planejamento': 'planMode', 'sem pedir permissão': 'error',
+}
+export function traduzirDica(dica: string): string {
+  let t = dica.replace(/[\u00a0\u2000-\u200b\u202f\u205f\u3000]/g, ' ') // espacos especiais viram espaco comum
+  for (const [re, s] of TRADUCOES) t = t.replace(re, s)
+  return t
+}
+const MODO_RE = /^(.*?)((?:⏵⏵|⏸|⏵)?\s*)(modo automático|aceitar edições|modo de planejamento|sem pedir permissão)(.*)$/s
+
+// Frases do "pensando": lidas do spinnerVerbs do ~/.claude/settings.json; um baralho embaralhado entrega
+// uma por vez e so embaralha de novo depois de usar todas (nenhuma repete antes disso).
+const TROCA_FRASE_MS = 30_000
+const tique = atom({ plugin: 'chuva-matrix', key: 'tique' } as const, 0)
+export function criarBaralho(lista: readonly string[]): () => string | undefined {
+  let monte: string[] = []
+  let ultima: string | undefined
+  return () => {
+    if (lista.length === 0) return undefined
+    if (monte.length === 0) {
+      monte = [...lista]
+      for (let i = monte.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = monte[i] ?? ''; monte[i] = monte[j] ?? ''; monte[j] = t }
+      if (monte.length > 1 && monte[monte.length - 1] === ultima) monte.unshift(monte.pop() ?? '') // nao repete na virada do baralho
+    }
+    ultima = monte.pop()
+    return ultima
+  }
+}
+let frases: string[] = []
+let tirar = criarBaralho(frases)
+let chaveFrase = ''
+let fraseAtual: string | undefined
+
+// Onde o painel da barra de status esta, gravado pelo statusline-verde.sh a cada redesenho
+type Geometria = { cols: number; w: number; esq: number; linhas: number; wmin?: number; maxw?: number }
+let geometria: Geometria | undefined
+export function buracoDoPainel(cols: number, rows: number, g: Geometria): { x0: number; x1: number; y0: number; y1: number } {
+  // Se a janela mudou de tamanho depois que a barra gravou, refaz a conta da barra com a largura atual
+  // (tela = colunas - 4; painel = tela, entre a largura minima e 160; centralizado quando sobra espaco).
+  let w = g.w; let esq = g.esq
+  if (g.cols !== cols) {
+    const tela = cols - 4
+    w = Math.max(g.wmin ?? 0, Math.min(tela, g.maxw ?? 160))
+    esq = tela > w ? Math.floor((tela - w) / 2) : 0
+  }
+  // painel: as linhas logo acima da ultima (a do modo), com uma casa de folga em volta
+  return {
+    x0: Math.max(0, PAINEL_RECUO + esq - 1), x1: Math.min(cols, PAINEL_RECUO + esq + w + 1),
+    y0: Math.max(0, rows - 1 - g.linhas - 1), y1: Math.max(0, rows - 1),
+  }
+}
+function aplicarBuraco(): void {
+  for (const l of lugares.values()) {
+    if (l.key !== 'chuva-fundo') continue
+    l.chuva.buraco = geometria === undefined ? undefined : buracoDoPainel(l.chuva.cols, l.chuva.rows, geometria)
+  }
+}
+
+// Cor da letra das mensagens que a pessoa digita (as respostas usam a cor "text" do tema)
+const COR_MINHAS_MENSAGENS = '#39ff14' // "fosforo": verde-limao dos monitores antigos
+const COR_DIGITANDO: string | undefined = COR_MINHAS_MENSAGENS // cor do texto enquanto se digita (undefined = so negrito)
+const CAIXA_GLIFO_MS = 300 // a cada quanto troca o caractere da chuva antes do texto digitado
+const FRASES_CAIXA_VAZIA = [
+  'Siga o coelho branco… digite aqui', 'Wake up, Neo… digite aqui', 'Pílula vermelha ou azul? Digite aqui',
+  'O Oráculo está ouvindo… digite aqui', 'Não existe colher. Digite aqui', 'Zion aguarda suas ordens… digite aqui',
+  'A Matrix tem você… digite aqui', 'Toc, toc… digite aqui',
+]
+export function fraseCaixaVazia(sessionId: string): string {
+  let h = 0
+  for (const ch of sessionId) h = (h * 31 + (ch.codePointAt(0) ?? 0)) >>> 0
+  return FRASES_CAIXA_VAZIA[h % FRASES_CAIXA_VAZIA.length] ?? 'Digite aqui'
+}
+let glifoCaixa = 0
+export function pinturaDaCaixa(texto: string, glifo: number): { start: number; end: number; bold?: boolean; color?: string; virtualText?: string }[] {
+  if (texto === '') return []
+  const ch = String.fromCodePoint(CODIGOS[glifo % CODIGOS.length] ?? 0x30)
+  return [
+    { start: 0, end: texto.length, bold: true, ...(COR_DIGITANDO !== undefined ? { color: COR_DIGITANDO } : {}) },
+    { start: 0, end: 0, virtualText: `${ch} `, color: '#00ff41' },
+  ]
+}
+
+type Lugar = { requestId: string; key: string; chuva: Chuva; ocupado: boolean; recusas: number; parado: boolean; ultimo: number; intervalo: number }
+const lugares = new Map<string, Lugar>()
+
+function lugar(requestId: string, key: string, cols: number, rows: number, decai: number, intervalo = 0, pausa = 4, intensidade = 1): Lugar {
+  const id = `${requestId}|${key}`
+  let l = lugares.get(id)
+  if (l === undefined || l.chuva.cols !== cols || l.chuva.rows !== rows) {
+    const chuva = criar(cols, rows, decai, pausa)
+    chuva.intensidade = intensidade
+    l = { requestId, key, chuva, ocupado: false, recusas: 0, parado: false, ultimo: Date.now(), intervalo }
+    lugares.set(id, l)
+  }
+  l.recusas = 0
+  return l
+}
+
+export const register: Register = on => {
+  on('session.start', async ($, e, next) => {
+    const home = await $.env.get('HOME')
+    const lerCaracteres = async (): Promise<void> => {
+      if (home === undefined) return
+      try { CODIGOS = caracteresDoTexto(String(await $.fs.read(`${home}${ARQUIVO_CARACTERES}`))) } catch { CODIGOS = PADRAO_CODIGOS }
+    }
+    await lerCaracteres()
+    const lerFrases = async (): Promise<void> => {
+      if (home === undefined) return
+      try {
+        const cfg = JSON.parse(String(await $.fs.read(`${home}/.claude/settings.json`))) as { spinnerVerbs?: { verbs?: unknown } }
+        const v = cfg.spinnerVerbs?.verbs
+        const nova = Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim() !== '') : []
+        if (nova.join('\n') !== frases.join('\n')) { frases = nova; tirar = criarBaralho(frases) }
+      } catch { /* sem a lista, o Claude Code usa a palavra dele */ }
+    }
+    await lerFrases()
+    const tmpdir = (await $.env.get('XDG_RUNTIME_DIR')) ?? '/tmp'
+    const quem = (await $.env.get('USER')) ?? ''
+    const lerGeometria = async (): Promise<void> => {
+      try {
+        const [cols, w, esq, linhas, wmin, maxw] = String(await $.fs.read(`${tmpdir}/statusline-geometria-${quem}`)).trim().split(/\s+/).map(Number)
+        geometria = [cols, w, esq, linhas].every(v => Number.isFinite(v))
+          ? { cols: cols ?? 0, w: w ?? 0, esq: esq ?? 0, linhas: linhas ?? 5, wmin: Number.isFinite(wmin) ? wmin : undefined, maxw: Number.isFinite(maxw) ? maxw : undefined }
+          : undefined
+      } catch { geometria = undefined }
+      aplicarBuraco()
+    }
+    await lerGeometria()
+    $.clock.every(2000, () => { void lerGeometria() })
+    $.clock.every(60_000, () => { void lerFrases() })
+    $.clock.every(TROCA_FRASE_MS, () => { void update($, tique, n => n + 1).catch(() => undefined) })
+    // caixa de digitacao: repinta para o caractere da chuva trocar (a tecla seguinte apaga a pintura; o prompt.change repinta)
+    $.clock.every(CAIXA_GLIFO_MS, () => {
+      glifoCaixa = (glifoCaixa + 1 + Math.floor(Math.random() * 7)) % 100000
+      void $.prompt.read().then(box => box.text === '' ? undefined : $.prompt.paint({ text: box.text, decorations: pinturaDaCaixa(box.text, glifoCaixa) })).catch(() => undefined)
+    })
+    $.clock.every(5000, () => { void lerCaracteres() })
+    $.clock.every(QUADRO_MS, () => {
+      for (const [id, l] of lugares) {
+        if (l.ocupado || l.parado) continue
+        const agora = Date.now()
+        if (agora - l.ultimo < l.intervalo) continue
+        const dt = Math.min(0.1, Math.max(0, (agora - l.ultimo) / 1000)) // tempo real desde o ultimo quadro
+        l.ultimo = agora
+        avancar(l.chuva, dt)
+        l.ocupado = true
+        const recusou = (): void => { l.recusas++; if (l.recusas > 30) lugares.delete(id) } // desmontado: para de animar
+        $.ui.blit({ requestId: l.requestId, key: l.key, cells: codificar(l.chuva) })
+          .then(r => { if ('deny' in r && r.deny) recusou(); else l.recusas = 0 })
+          .catch(recusou)
+          .finally(() => { l.ocupado = false })
+      }
+    })
+    return next(e)
+  })
+
+  // Topo da sessao: chuva + uma linha com versao, modelo, plano e pasta
+  on('ui.render', { component: 'Welcome' }, async ($, e, next) => {
+    if (e.surface !== 'terminal') return next(e)
+    const { Box, Text, Raster } = $.ui.resolve(e)
+    const cols = Math.max(20, Math.min(240, (e.viewport?.columns ?? 80) - 2))
+    const p = e.props
+    let login = ''
+    try { login = (await $.env.get('USER')) ?? '' } catch { login = '' } // sem a variavel, sai sem o nome
+    const operador = login !== '' ? `  ·  operador ${login}` : '' // o login como esta (ex.: neo.anderson)
+    const chuva = p.isLive ? lugar(e.requestId, 'chuva-topo', cols, TOPO_LINHAS, 0.86).chuva : criar(cols, TOPO_LINHAS, 0.86)
+    return (
+      <Box flexDirection="column">
+        <Raster key="chuva-topo" columns={cols} rows={TOPO_LINHAS} cells={codificar(chuva)} />
+        <Text color="claude" bold>{`  ZION ONLINE${operador}  ·  Claude Code v${p.version}`}</Text>
+        <Text color="inactive">{`  ${p.model}  ·  ${p.plan}  ·  ${p.cwd}`}</Text>
+      </Box>
+    )
+  })
+
+
+  // Linha do modo em portugues; o nome do modo na cor dele, o resto apagado como o original
+  on('ui.render', { component: 'PromptHint' }, ($, e, next) => {
+    if (e.surface !== 'terminal') return next(e)
+    const original = e.props.hint
+    const t = traduzirDica(original)
+    if (t === original) return next(e)
+    const m = MODO_RE.exec(t)
+    if (m === null) return next({ ...e, props: { ...e.props, hint: t } })
+    const { Box, Text } = $.ui.resolve(e)
+    const [, antes = '', simbolo = '', modo = '', depois = ''] = m
+    return (
+      <Box>
+        {antes !== '' ? <Text dimColor>{antes}</Text> : null}
+        <Text color={COR_DO_MODO[modo] ?? 'warning'}>{`${simbolo}${modo}`}</Text>
+        {depois !== '' ? <Text dimColor>{depois}</Text> : null}
+      </Box>
+    )
+  })
+
+  // Chuva atras da janela inteira (tela cheia): plano de fundo; o texto fica num "balao" sem chuva
+  on('ui.render', { component: 'Underlay' }, ($, e, next) => {
+    if (e.surface !== 'terminal') return next(e)
+    const { Box, Raster } = $.ui.resolve(e)
+    const cols = Math.max(10, Math.min(512, e.props.columns))
+    const rows = Math.max(1, Math.min(256, e.props.rows))
+    const l = lugar(e.requestId, 'chuva-fundo', cols, rows, 0.93, FUNDO_MS, 0.35, FUNDO_INTENSIDADE)
+    aplicarBuraco()
+    return (
+      <Box>
+        <Box position="absolute" top={0} left={0}>
+          <Raster key="chuva-fundo" columns={cols} rows={rows} cells={codificar(l.chuva)} />
+        </Box>
+      </Box>
+    )
+  })
+
+  // Frase do "pensando": troca no comeco de cada resposta e a cada 30 s, sem repetir
+  on('ui.render', { component: 'Spinner' }, async ($, e, next) => {
+    if (e.props.message !== null) return next(e) // um estado especial (ex.: aguardando) fala por si
+    const t = await read($, tique)
+    const chave = `${e.props.word}|${t}`
+    if (chave !== chaveFrase) { chaveFrase = chave; fraseAtual = tirar() }
+    if (fraseAtual === undefined) return next(e)
+    return next({ ...e, props: { ...e.props, word: fraseAtual } })
+  })
+
+  // As mensagens que a pessoa digita (no terminal ou pelo celular/web) numa cor propria; o resto
+  // (avisos de tarefa, mensagens de outros agentes) continua com o desenho do Claude Code
+  on('ui.render', { component: 'UserMessage' }, ($, e, next) => {
+    if (e.surface !== 'terminal') return next(e)
+    const k = e.props.origin.kind
+    if (k !== 'composer' && k !== 'bridge') return next(e)
+    const { Box, Text } = $.ui.resolve(e)
+    return (
+      <Box flexDirection="row" marginTop={1} backgroundColor="userMessageBackground" paddingRight={1}>
+        <Text color="inactive">{'❯ '}</Text>
+        <Box flexDirection="column" flexShrink={1}>
+          <Text color={COR_MINHAS_MENSAGENS}>{e.props.text}</Text>
+        </Box>
+      </Box>
+    )
+  })
+
+  // Caixa de digitacao: pinta o texto a cada tecla (negrito, cor e o caractere da chuva antes)
+  on('prompt.change', async ($, e, next) => {
+    const r = await next(e)
+    if (e.text !== '') void $.prompt.paint({ text: e.text, decorations: pinturaDaCaixa(e.text, glifoCaixa) }).catch(() => undefined)
+    return r
+  })
+
+  // Frase da Matrix no lugar do exemplo cinza da caixa vazia (uma por sessao)
+  on('ui.render', { component: 'Placeholder' }, ($, e, next) =>
+    next({ ...e, props: { ...e.props, text: fraseCaixaVazia(e.props.sessionId) } }))
+}

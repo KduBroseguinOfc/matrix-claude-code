@@ -1,0 +1,8 @@
+# Caracteres da chuva da Matrix do mod chuva-matrix (faixa acima da caixa de digitacao e topo da sessao).
+# Separe cada caractere por ESPACO; pode usar varias linhas. Linhas com # sao ignoradas.
+# Use so caracteres de LARGURA SIMPLES (katakana de meia largura, letras, numeros, simbolos):
+# emoji e katakana de largura cheia (ア, カ...) ocupam 2 colunas e desalinham a chuva.
+# O mod rele este arquivo a cada 5 s, sem reiniciar nada; caractere largo e descartado sozinho.
+# Sem este arquivo (ou sem nenhum caractere valido), a chuva usa estes mesmos.
+ｱ ｲ ｳ ｴ ｵ ｶ ｷ ｸ ｹ ｺ ｻ ｼ ｽ ｾ ｿ ﾀ ﾂ ﾃ ﾅ ﾆ ﾇ ﾈ ﾊ ﾋ ﾎ ﾏ ﾐ ﾑ ﾒ ﾓ ﾔ ﾕ ﾗ ﾘ ﾜ
+0 1 2 3 4 5 7 8 9 Z :

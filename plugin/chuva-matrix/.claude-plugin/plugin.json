@@ -1,0 +1,7 @@
+{
+  "name": "chuva-matrix",
+  "version": "1.0.0",
+  "description": "Chuva da Matrix animada no Claude Code (fundo da tela cheia e cabecalho), frases do 'pensando' trocando sem repetir, mensagens do usuario em cor propria e dicas em portugues",
+  "license": "MIT",
+  "types": "./types/index.d.ts"
+}

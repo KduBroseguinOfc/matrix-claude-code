@@ -1,0 +1,5 @@
+# gerado pelo Claude Code ao carregar o mod
+plugin/chuva-matrix/.claude-plugin/types/
+__pycache__/
+*.antes-*
+*.tmp

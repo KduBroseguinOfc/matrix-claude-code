@@ -1,0 +1,23 @@
+{
+    "name": "Matrix Verde",
+    "background": "#000000",
+    "foreground": "#42B842",
+    "cursorColor": "#39FF14",
+    "selectionBackground": "#1A5B25",
+    "black": "#000000",
+    "red": "#D93232",
+    "green": "#00D937",
+    "yellow": "#B4D931",
+    "blue": "#4DA6FF",
+    "purple": "#B48CFF",
+    "cyan": "#00C388",
+    "white": "#B8E6B8",
+    "brightBlack": "#1A5B25",
+    "brightRed": "#FF4040",
+    "brightGreen": "#39FF14",
+    "brightYellow": "#D4FF3A",
+    "brightBlue": "#7FDBFF",
+    "brightPurple": "#D19ECD",
+    "brightCyan": "#00FFD5",
+    "brightWhite": "#D0FFD0"
+}
