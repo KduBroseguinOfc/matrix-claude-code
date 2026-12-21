@@ -36,6 +36,10 @@ type Chuva = {
   rows: number
   decai: number // quanto o brilho cai a cada 50 ms (0.86 = rastro longo)
   pausa: number // pausa maxima antes de uma gota recomecar, em alturas da area (4 = rala; 0.8 = tela cheia)
+  modelo: 'decai' | 'fio' // decai: o brilho apaga com o tempo; fio: cada gota e um fio de comprimento proprio (igual ao GIF)
+  pausaMin: number // modelo fio: pausa entre uma gota e a seguinte, em fileiras (minimo e maximo)
+  pausaMax: number
+  rastro: Float32Array // modelo fio: comprimento do fio de cada coluna, em fileiras
   buraco?: { x0: number; x1: number; y0: number; y1: number } // retangulo sem chuva (o painel da barra de status)
   intensidade: number // 1 = brilho total; menos que 1 apaga a chuva (efeito de transparencia sobre o fundo preto)
   cab: Float32Array // fileira da cabeca de cada coluna (negativo = pausa antes de cair)
@@ -47,21 +51,38 @@ type Chuva = {
 
 const sorteia = (n: number): number => Math.floor(Math.random() * n)
 const novaVel = (): number => 8 + Math.random() * 10 // fileiras por SEGUNDO (8 a 18), seja qual for o quadro
+const velFio = (): number => (Math.random() < 1 / 3 ? 20 + Math.random() * 6 : 9 + Math.random() * 5) // 1/3 das gotas corre rapido
+const rastroFio = (): number => 8 + Math.random() * 10
 
-export function criar(cols: number, rows: number, decai: number, pausa = 4): Chuva {
+// Densidade da chuva de fundo (comando /chuva ou ~/.claude/chuva-matrix.json): densa = brilho que apaga com o
+// tempo (~16% da tela acesa); media = fios iguais aos do GIF do Windows Terminal (~9%); leve = os mesmos fios, mais espacados
+export type Densidade = 'densa' | 'media' | 'leve'
+export const DENSIDADES: Readonly<Record<Densidade, { modelo: 'decai' | 'fio'; decai: number; pausa: number; pausaMin: number; pausaMax: number }>> = {
+  densa: { modelo: 'decai', decai: 0.93, pausa: 0.35, pausaMin: 0, pausaMax: 0 },
+  media: { modelo: 'fio', decai: 0.93, pausa: 0, pausaMin: 0, pausaMax: 20 },
+  leve: { modelo: 'fio', decai: 0.93, pausa: 0, pausaMin: 20, pausaMax: 90 },
+}
+let densidade: Densidade = 'media'
+const ARQUIVO_DENSIDADE = '/.claude/chuva-matrix.json' // dentro do HOME: {"densidade": "densa" | "media" | "leve"}
+
+export function criar(cols: number, rows: number, decai: number, pausa = 4, modelo: 'decai' | 'fio' = 'decai', pausaMin = 12, pausaMax = 45): Chuva {
   const n = cols * rows
   const c: Chuva = {
-    cols, rows, decai, pausa, intensidade: 1,
-    cab: new Float32Array(cols), vel: new Float32Array(cols),
+    cols, rows, decai, pausa, intensidade: 1, modelo, pausaMin, pausaMax,
+    cab: new Float32Array(cols), vel: new Float32Array(cols), rastro: new Float32Array(cols),
     brilho: new Float32Array(n), glifo: new Uint16Array(n), cabeca: new Uint8Array(n),
   }
-  for (let x = 0; x < cols; x++) { c.cab[x] = -Math.random() * rows * Math.max(1, pausa); c.vel[x] = novaVel() }
+  for (let x = 0; x < cols; x++) {
+    if (modelo === 'fio') { c.cab[x] = -Math.random() * (rows + pausaMax); c.vel[x] = velFio(); c.rastro[x] = rastroFio() }
+    else { c.cab[x] = -Math.random() * rows * Math.max(1, pausa); c.vel[x] = novaVel() }
+  }
   for (let i = 0; i < n; i++) c.glifo[i] = sorteia(CODIGOS.length)
   for (let k = 0; k < Math.max(80, rows * 4); k++) avancar(c, REF_S) // ja comeca chovendo (a tela cheia de saida)
   return c
 }
 
 export function avancar(c: Chuva, dt: number): void {
+  if (c.modelo === 'fio') { avancarFio(c, dt); return }
   const { cols, rows } = c
   const fator = Math.pow(c.decai, dt / REF_S)
   const tremido = 0.015 * (dt / REF_S)
@@ -83,6 +104,34 @@ export function avancar(c: Chuva, dt: number): void {
     }
     if (agora >= 0 && agora < rows) { const i = agora * cols + x; c.brilho[i] = 1; c.cabeca[i] = 1 }
     if (agora >= rows + 2) { c.cab[x] = -(Math.min(rows, 8) + Math.random() * rows * c.pausa); c.vel[x] = novaVel() } // pausa e recomeca
+  }
+}
+
+// Modelo "fio" (o do GIF): cada coluna e um fio de comprimento proprio; o brilho cai pela distancia ate a ponta
+function avancarFio(c: Chuva, dt: number): void {
+  const { cols, rows } = c
+  const tremido = 0.015 * (dt / REF_S)
+  c.cabeca.fill(0)
+  for (let x = 0; x < cols; x += 2) {
+    const antes = Math.floor(c.cab[x] ?? 0)
+    let pos = (c.cab[x] ?? 0) + (c.vel[x] ?? 10) * dt
+    const agora = Math.floor(pos)
+    for (let y = Math.max(antes + 1, 0); y <= Math.min(agora, rows - 1); y++) c.glifo[y * cols + x] = sorteia(CODIGOS.length)
+    let ras = c.rastro[x] ?? 12
+    if (pos - ras >= rows) { // o fio saiu inteiro por baixo: pausa e recomeca com outra velocidade e outro comprimento
+      pos = -(c.pausaMin + Math.random() * (c.pausaMax - c.pausaMin)); c.vel[x] = velFio(); ras = rastroFio(); c.rastro[x] = ras
+    }
+    c.cab[x] = pos
+    for (let y = 0; y < rows; y++) {
+      const i = y * cols + x
+      const d = pos - y
+      if (d >= 0 && d < ras) {
+        const b = d < 1 ? 1 : Math.pow(1 - d / ras, 1.4)
+        c.brilho[i] = b < 0.04 ? 0 : b
+        if (d < 1) c.cabeca[i] = 1
+        else if (Math.random() < tremido) c.glifo[i] = sorteia(CODIGOS.length) // tremido
+      } else c.brilho[i] = 0
+    }
   }
 }
 
@@ -244,16 +293,35 @@ export function pinturaDaCaixa(texto: string, glifo: number): { start: number; e
   ]
 }
 
-type Lugar = { requestId: string; key: string; chuva: Chuva; ocupado: boolean; recusas: number; parado: boolean; ultimo: number; intervalo: number }
+let casa: string | undefined
+// Troca a densidade e refaz a chuva de fundo ja desenhada, no mesmo tamanho (o buraco do painel continua)
+function trocarDensidade(nova: Densidade): void {
+  if (nova === densidade) return
+  densidade = nova
+  for (const l of lugares.values()) {
+    if (l.key !== 'chuva-fundo') continue
+    const d = DENSIDADES[nova]
+    const chuva = criar(l.chuva.cols, l.chuva.rows, d.decai, d.pausa, d.modelo, d.pausaMin, d.pausaMax)
+    chuva.intensidade = l.chuva.intensidade; chuva.buraco = l.chuva.buraco
+    l.chuva = chuva; l.dens = nova
+  }
+}
+export function lerDensidadeDoTexto(arg: string): Densidade | undefined {
+  const t = arg.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  return t in DENSIDADES ? (t as Densidade) : undefined
+}
+
+type Lugar = { requestId: string; key: string; chuva: Chuva; ocupado: boolean; recusas: number; parado: boolean; ultimo: number; intervalo: number; dens?: Densidade }
 const lugares = new Map<string, Lugar>()
 
-function lugar(requestId: string, key: string, cols: number, rows: number, decai: number, intervalo = 0, pausa = 4, intensidade = 1): Lugar {
+function lugar(requestId: string, key: string, cols: number, rows: number, decai: number, intervalo = 0, pausa = 4, intensidade = 1, dens?: Densidade): Lugar {
   const id = `${requestId}|${key}`
   let l = lugares.get(id)
-  if (l === undefined || l.chuva.cols !== cols || l.chuva.rows !== rows) {
-    const chuva = criar(cols, rows, decai, pausa)
+  if (l === undefined || l.chuva.cols !== cols || l.chuva.rows !== rows || l.dens !== dens) {
+    const d = dens === undefined ? undefined : DENSIDADES[dens]
+    const chuva = d === undefined ? criar(cols, rows, decai, pausa) : criar(cols, rows, d.decai, d.pausa, d.modelo, d.pausaMin, d.pausaMax)
     chuva.intensidade = intensidade
-    l = { requestId, key, chuva, ocupado: false, recusas: 0, parado: false, ultimo: Date.now(), intervalo }
+    l = { requestId, key, chuva, ocupado: false, recusas: 0, parado: false, ultimo: Date.now(), intervalo, dens }
     lugares.set(id, l)
   }
   l.recusas = 0
@@ -268,6 +336,17 @@ export const register: Register = on => {
       try { CODIGOS = caracteresDoTexto(String(await $.fs.read(`${home}${ARQUIVO_CARACTERES}`))) } catch { CODIGOS = PADRAO_CODIGOS }
     }
     await lerCaracteres()
+    casa = home
+    const lerDensidade = async (): Promise<void> => {
+      if (home === undefined) return
+      try {
+        const d = (JSON.parse(String(await $.fs.read(`${home}${ARQUIVO_DENSIDADE}`))) as { densidade?: unknown }).densidade
+        if (typeof d === 'string' && d in DENSIDADES) trocarDensidade(d as Densidade)
+      } catch { /* sem o arquivo: fica a padrao */ }
+    }
+    await lerDensidade()
+    $.clock.every(5000, () => { void lerDensidade() })
+    await $.command.register({ name: 'chuva', description: 'Densidade da chuva da Matrix: densa, media ou leve', argumentHint: '[densa|media|leve]' })
     const lerFrases = async (): Promise<void> => {
       if (home === undefined) return
       try {
@@ -363,7 +442,7 @@ export const register: Register = on => {
     const { Box, Raster } = $.ui.resolve(e)
     const cols = Math.max(10, Math.min(512, e.props.columns))
     const rows = Math.max(1, Math.min(256, e.props.rows))
-    const l = lugar(e.requestId, 'chuva-fundo', cols, rows, 0.93, FUNDO_MS, 0.35, FUNDO_INTENSIDADE)
+    const l = lugar(e.requestId, 'chuva-fundo', cols, rows, 0.93, FUNDO_MS, 0.35, FUNDO_INTENSIDADE, densidade)
     aplicarBuraco()
     return (
       <Box>
@@ -411,4 +490,14 @@ export const register: Register = on => {
   // Frase da Matrix no lugar do exemplo cinza da caixa vazia (uma por sessao)
   on('ui.render', { component: 'Placeholder' }, ($, e, next) =>
     next({ ...e, props: { ...e.props, text: fraseCaixaVazia(e.props.sessionId) } }))
+
+  // /chuva [densa|media|leve]: mostra ou troca a densidade da chuva de fundo (vale na hora e fica gravada)
+  on('command.run', { command: 'chuva' }, async ($, e) => {
+    if (e.args.trim() === '') return { text: `Chuva de fundo: ${densidade}. Use /chuva densa, /chuva media ou /chuva leve.` }
+    const nova = lerDensidadeDoTexto(e.args)
+    if (nova === undefined) return { text: `Densidade desconhecida: "${e.args.trim()}". Use densa, media ou leve.` }
+    trocarDensidade(nova)
+    if (casa !== undefined) await $.fs.write(`${casa}${ARQUIVO_DENSIDADE}`, `${JSON.stringify({ densidade: nova })}\n`).catch(() => undefined)
+    return { text: `Chuva de fundo: ${nova}.` }
+  })
 }

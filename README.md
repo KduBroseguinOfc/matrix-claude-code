@@ -69,6 +69,7 @@ O GIF já vem pronto. Para gerar outro (tamanho, duração, fonte):
 | Brilho, negrito, moldura e fundo do painel; fuso da hora; VPN a mostrar | variáveis `MATRIX_ESCALA`, `MATRIX_NEGRITO`, `MATRIX_MOLDURA`, `MATRIX_FUNDO_PAINEL`, `MATRIX_TZ`, `MATRIX_VPN` (em `"env"` do `settings.json`); detalhes no topo de `claude-code/statusline-matrix.sh` |
 | Caracteres da chuva | `~/.claude/chuva-caracteres.txt` (o mod relê a cada 5 s) |
 | Frases do "pensando" | `spinnerVerbs` do `~/.claude/settings.json` (o mod relê a cada minuto) |
+| Densidade da chuva de fundo | comando **`/chuva densa`** (brilho que apaga com o tempo, ~16% da tela), **`/chuva media`** (padrão: fios iguais aos do GIF do Windows Terminal, ~7%) ou **`/chuva leve`** (~4%); vale na hora e fica gravado em `~/.claude/chuva-matrix.json` |
 | Cor das suas mensagens, transparência da chuva de fundo, intervalo das frases | constantes no topo de `plugin/chuva-matrix/hooks/register.tsx` (`COR_MINHAS_MENSAGENS`, `FUNDO_INTENSIDADE`, `TROCA_FRASE_MS`); depois `/reload-plugins` |
 
 ## O que não dá (limites do Claude Code)

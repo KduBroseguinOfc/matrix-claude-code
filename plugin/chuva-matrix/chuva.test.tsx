@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { avancar, buracoDoPainel, caracteresDoTexto, codificar, criar, criarBaralho, fraseCaixaVazia, pinturaDaCaixa, traduzirDica } from './hooks/register'
+import { avancar, buracoDoPainel, caracteresDoTexto, codificar, criar, criarBaralho, DENSIDADES, fraseCaixaVazia, lerDensidadeDoTexto, pinturaDaCaixa, traduzirDica } from './hooks/register'
 
 const TOPO = { plugin: 'chuva-matrix', surface: 'terminal', component: 'Welcome' } as const
 
@@ -205,4 +205,26 @@ test('a frase da caixa vazia e uma por sessao', async $ => {
   expect(fraseCaixaVazia('abc')).toBe(fraseCaixaVazia('abc'))
   const ui = await $.ui.mount({ plugin: 'chuva-matrix', surface: 'terminal', component: 'Placeholder', props: { text: null, sessionId: 'abc', file: null } })
   await ui.unmount()
+})
+
+test('densidades: densa > media > leve, e o modelo fio igual ao GIF', () => {
+  const medir = (d: 'densa' | 'media' | 'leve'): number => {
+    const p = DENSIDADES[d]
+    const c = criar(260, 60, p.decai, p.pausa, p.modelo, p.pausaMin, p.pausaMax)
+    let acesas = 0
+    for (let k = 0; k < 900; k++) { avancar(c, 1 / 30); if (k >= 300) for (const b of c.brilho) if (b > 0) acesas++ }
+    return acesas / (600 * 260 * 60)
+  }
+  const densa = medir('densa'); const media = medir('media'); const leve = medir('leve')
+  console.log(`acesas: densa ${Math.round(densa * 100)}% · media ${Math.round(media * 100)}% · leve ${Math.round(leve * 100)}%`)
+  expect(densa).toBeGreaterThan(media)
+  expect(media).toBeGreaterThan(leve)
+  expect(media).toBeGreaterThan(0.05)
+  expect(leve).toBeGreaterThan(0.02)
+})
+
+test('o comando /chuva entende as densidades com ou sem acento', () => {
+  expect(lerDensidadeDoTexto(' Média ')).toBe('media')
+  expect(lerDensidadeDoTexto('densa')).toBe('densa')
+  expect(lerDensidadeDoTexto('forte')).toBeUndefined()
 })
